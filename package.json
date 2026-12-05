@@ -1,0 +1,14 @@
+{
+  "name": "usdt-pay-button",
+  "version": "1.0.0",
+  "description": "Sell one digital file for USDT on TRC20 (Tron) with on-chain verification. Free, deploys on Netlify.",
+  "license": "MIT",
+  "author": "nimaai1528",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "test": "node --test test/verify.test.mjs"
+  },
+  "keywords": ["usdt", "trc20", "tron", "crypto-payments", "netlify", "paywall", "digital-download"]
+}

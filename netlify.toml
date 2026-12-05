@@ -1,0 +1,20 @@
+# USDT Pay Button: a static page in public/ plus two Netlify Functions
+# (/api/config and /api/verify, routed via `export const config = { path }` in each function).
+# Set RECEIVER_TRC20, PRICE_USDT, DOWNLOAD_URL and PRODUCT_NAME in Netlify's environment variables. See README.
+[build]
+  publish = "public"
+
+[build.environment]
+  NODE_VERSION = "20"
+
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "no-referrer"
+    X-Frame-Options = "DENY"

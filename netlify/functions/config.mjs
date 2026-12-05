@@ -1,0 +1,18 @@
+// GET /api/config -> the public product info for the page (name, price, receiver address).
+// DOWNLOAD_URL is never included here.
+import { readConfig, publicConfig, ConfigError } from "../../lib/config.mjs";
+
+export function handleConfig(req, { env = process.env } = {}) {
+  const headers = { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=60" };
+  try {
+    return new Response(JSON.stringify({ ok: true, ...publicConfig(readConfig(env)) }), { status: 200, headers });
+  } catch (e) {
+    if (!(e instanceof ConfigError)) throw e;
+    console.error(JSON.stringify({ where: "config", error: e.message }));
+    return new Response(JSON.stringify({ ok: false, code: "CONFIG", error: "This shop is not configured yet. The seller needs to set RECEIVER_TRC20, PRICE_USDT and DOWNLOAD_URL." }),
+      { status: 500, headers: { ...headers, "cache-control": "no-store" } });
+  }
+}
+
+export default (req) => handleConfig(req);
+export const config = { path: "/api/config" };
