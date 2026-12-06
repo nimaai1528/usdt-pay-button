@@ -2,6 +2,8 @@
 
 Sell **one digital file** for **USDT on TRC20 (Tron)**, with the payment checked **on-chain**, on a site you can host **for free on Netlify**. No payment processor, no account with a crypto gateway, no API keys, no database.
 
+**[Live demo](https://usdt-pay-button-demo.pages.dev/)**: try the whole flow without paying (it checks a real, recent USDT transfer to a public exchange wallet; demo code on the [`demo` branch](https://github.com/nimaai1528/usdt-pay-button/tree/demo)).
+
 Free and open source (MIT). It's the lite version of the [USDT Paywall Store Kit](https://nimaco.biz.id/p/usdt-paywall-store-kit/).
 
 ## What it does
