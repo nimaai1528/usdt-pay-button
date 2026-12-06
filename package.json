@@ -8,7 +8,7 @@
   "private": true,
   "engines": { "node": ">=18" },
   "scripts": {
-    "test": "node --test test/verify.test.mjs"
+    "test": "node --test test/verify.test.mjs test/demo.test.mjs"
   },
   "keywords": ["usdt", "trc20", "tron", "crypto-payments", "netlify", "paywall", "digital-download"]
 }

@@ -1,0 +1,7 @@
+# Cloudflare Pages headers (Netlify sets the same ones in netlify.toml).
+# connect-src allows https://api.trongrid.io for the live demo's "Fill a real recent transaction" button.
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://api.trongrid.io; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  X-Frame-Options: DENY

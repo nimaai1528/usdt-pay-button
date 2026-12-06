@@ -1,0 +1,16 @@
+USDT Pay Button - live demo download
+====================================
+
+This is the file a buyer would get.
+
+You reached it because the transaction hash you checked is a real, confirmed
+USDT (TRC20) transfer to the demo receiver address, for at least the demo price.
+The check ran on-chain, against the public Tron network, with the same code a
+real shop uses.
+
+In real use:
+- the receiver is the seller's own wallet (here it was a public exchange wallet,
+  and nobody paid anything for this demo),
+- this redirect goes to the seller's DOWNLOAD_URL (the real product file).
+
+Source (MIT): https://github.com/nimaai1528/usdt-pay-button

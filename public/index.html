@@ -33,10 +33,24 @@
   #status a { color:var(--ok); font-weight:700; }
   footer { text-align:center; margin:18px 0 40px; }
   footer a { color:var(--muted); }
+  .demo { background:#eef6ff; border:1px solid #b9d6f7; border-radius:14px; padding:14px 16px; margin-bottom:16px; font-size:.93rem; }
+  .demo strong.tag { display:inline-block; background:#1d4ed8; color:#fff; border-radius:6px; padding:1px 8px; margin-bottom:6px; font-size:.85rem; }
+  .demo p { margin:6px 0; }
+  .demo-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+  [hidden] { display:none !important; }
 </style>
 </head>
 <body>
 <main>
+  <div class="demo" id="demo" hidden>
+    <strong class="tag">Live demo, no payment needed</strong>
+    <p>The receiver address below is <strong id="demo-label">a public exchange wallet</strong>, chosen because it gets USDT transfers every few minutes. It is <strong>not the seller and not us. Please don't send anything to it.</strong> In real use, the receiver is your own wallet.</p>
+    <p>Press <em>Fill a real recent transaction</em> to load a real, confirmed USDT transfer that just landed there, then <em>Verify &amp; download</em>: the same on-chain check a real shop runs, ending in a sample download. Paste any other TXID (or press <em>Try one that fails</em>) to see the error a buyer would get.</p>
+    <div class="demo-actions">
+      <button type="button" id="fill">Fill a real recent transaction</button>
+      <button type="button" class="secondary" id="fail">Try one that fails</button>
+    </div>
+  </div>
   <div class="card">
     <h1 id="name">Loading…</h1>
     <div class="price"><span id="price">–</span> <small>USDT</small></div>
@@ -48,7 +62,7 @@
       <li>Paste the transaction hash (TXID) from your wallet and press <em>Verify &amp; download</em>.</li>
     </ol>
 
-    <label for="addr">Payment address (USDT TRC20)</label>
+    <label for="addr" id="addr-label">Payment address (USDT TRC20)</label>
     <div class="addr">
       <code id="addr">–</code>
       <button type="button" class="secondary" id="copy">Copy</button>
@@ -64,6 +78,7 @@
   </div>
   <footer class="muted">Payments verified on-chain · <a href="https://github.com/nimaai1528/usdt-pay-button" rel="noopener">USDT Pay Button</a> (MIT)</footer>
 </main>
+<script src="/demo.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

@@ -19,6 +19,16 @@ Free and open source (MIT). It's the lite version of the [USDT Paywall Store Kit
 
 The money goes straight from the buyer to your wallet. This code never holds funds or private keys.
 
+## This branch: the live demo (Cloudflare Pages)
+
+The `demo` branch runs the public live demo on Cloudflare Pages, so anyone can try the flow **without paying**:
+
+- `DEMO_MODE=1` shows a "Live demo, no payment needed" banner and a **Fill a real recent transaction** button. The button asks the public TronGrid API (from your browser) for a recent, confirmed USDT TRC20 transfer to the demo receiver and fills in its TXID. The normal, unchanged on-chain check then runs and sends you to a sample file (`public/demo-download.txt`).
+- The demo receiver is a **public, very busy Binance hot wallet**, not the seller and not us. Don't send anything to it. In real use, `RECEIVER_TRC20` is your own wallet.
+- Paste any other hash (or press **Try one that fails**) to see the plain-English error a buyer would get.
+
+Cloudflare Pages support: `functions/api/config.js` and `functions/api/verify.js` are thin adapters (`lib/pages-adapter.mjs`) around the same handlers and `lib/verify.mjs` the Netlify functions use. `wrangler.toml` sets the `nodejs_compat` flag and the demo's variables. On Pages, `DOWNLOAD_URL` may also be a path such as `/file.txt`; it is resolved against the site's own address.
+
 ## Deploy in 5 steps
 
 1. **Get the code.** Fork or download this repository and put it in your own GitHub account (or keep the folder locally).
