@@ -12,6 +12,7 @@
   node_bundler = "esbuild"
   # Files in private/ are bundled INTO the functions (for FILE_PATH). They are never published as pages.
   included_files = ["private/**"]
+  external_node_modules = ["@netlify/blobs"]
 
 [[headers]]
   for = "/*"
