@@ -6,7 +6,8 @@ import { readFileSync } from "node:fs";
 import { TRANSFER_TOPIC, tronToHex20 } from "../lib/verify.mjs";
 import { USDT_TRC20_CONTRACT } from "../lib/config.mjs";
 import { isDemoMode, demoInfo } from "../lib/demo.mjs";
-import { pagesEnv, pagesConfig, pagesVerify } from "../lib/pages-adapter.mjs";
+import { pagesEnv, pagesConfig, pagesVerify, pagesStore } from "../lib/pages-adapter.mjs";
+import { memoryStore } from "../lib/used-tx.mjs";
 import { onRequest as onConfig } from "../functions/api/config.js";
 import { onRequest as onVerify } from "../functions/api/verify.js";
 import { handleConfig } from "../netlify/functions/config.mjs";
@@ -17,7 +18,7 @@ const OTHER = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t";
 const NOW = Date.UTC(2026, 11, 6, 12, 0, 0);
 const HASH = "cd".repeat(32);
 const ORIGIN = "https://usdt-pay-button-demo.pages.dev";
-const ENV = { DEMO_MODE: "1", RECEIVER_TRC20: RECEIVER, PRICE_USDT: "1", DOWNLOAD_URL: "/demo-download.txt", PRODUCT_NAME: "Demo", DEMO_RECEIVER_LABEL: "a public Binance hot wallet" };
+const ENV = { DEMO_MODE: "1", RECEIVER_TRC20: RECEIVER, PRICE_USDT: "1", FILE_URL: "/demo-download.txt", PRODUCT_NAME: "Demo", DEMO_RECEIVER_LABEL: "a public Binance hot wallet" };
 const pad = (hex) => hex.padStart(64, "0");
 
 const info = (amount = 2_500000n, to = RECEIVER) => ({
@@ -32,7 +33,7 @@ function mockFetch(routes) {
 }
 const ctx = (path, { method = "GET", body, env = ENV } = {}) => ({
   request: new Request(ORIGIN + path, body === undefined ? { method } : { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
-  env: { ...env, ASSETS: { fetch() {} } },
+  env: { ...env, ASSETS: { async fetch(req) { return new URL(req.url).pathname === "/demo-download.txt" ? new Response("sample file") : new Response("nf", { status: 404 }); } } },
 });
 
 describe("demo mode flag", () => {
@@ -45,7 +46,7 @@ describe("demo mode flag", () => {
     assert.deepEqual(demoInfo({ DEMO_MODE: "1" }), { receiverLabel: "a public exchange wallet" });
   });
   test("the Netlify config function adds demo info only in demo mode", async () => {
-    const env = { ...ENV, DOWNLOAD_URL: "https://files.example.com/x.txt" };
+    const env = { ...ENV, FILE_URL: "https://files.example.com/x.txt" };
     const on = await handleConfig(new Request("https://x/api/config"), { env }).json();
     assert.deepEqual(on.demo, { receiverLabel: "a public Binance hot wallet" });
     const off = await handleConfig(new Request("https://x/api/config"), { env: { ...env, DEMO_MODE: "" } }).json();
@@ -55,14 +56,14 @@ describe("demo mode flag", () => {
 });
 
 describe("Cloudflare Pages adapter", () => {
-  test("pagesEnv keeps string vars, drops bindings, resolves a relative DOWNLOAD_URL", () => {
+  test("pagesEnv keeps string vars, drops bindings, resolves a relative FILE_URL", () => {
     const e = pagesEnv({ ...ENV, ASSETS: {} }, new Request(ORIGIN + "/api/verify"));
     assert.equal(e.ASSETS, undefined);
-    assert.equal(e.DOWNLOAD_URL, ORIGIN + "/demo-download.txt");
-    assert.equal(pagesEnv({ DOWNLOAD_URL: "https://cdn.example/f.zip" }, new Request(ORIGIN)).DOWNLOAD_URL, "https://cdn.example/f.zip");
-    assert.equal(pagesEnv({ DOWNLOAD_URL: "//evil.example/f" }, new Request(ORIGIN)).DOWNLOAD_URL, "//evil.example/f");
+    assert.equal(e.FILE_URL, ORIGIN + "/demo-download.txt");
+    assert.equal(pagesEnv({ FILE_URL: "https://cdn.example/f.zip" }, new Request(ORIGIN)).FILE_URL, "https://cdn.example/f.zip");
+    assert.equal(pagesEnv({ FILE_URL: "//evil.example/f" }, new Request(ORIGIN)).FILE_URL, "//evil.example/f");
   });
-  test("GET /api/config serves public info plus the demo banner info, never the download URL", async () => {
+  test("GET /api/config serves public info plus the demo banner info, never the file location", async () => {
     const res = await onConfig(ctx("/api/config"));
     assert.equal(res.status, 200);
     const j = await res.json();
@@ -73,14 +74,34 @@ describe("Cloudflare Pages adapter", () => {
     assert.equal(JSON.stringify(j).includes("demo-download"), false);
     assert.equal((await pagesConfig(ctx("/api/config", { env: {} }))).status, 500);
   });
-  test("POST /api/verify passes a real-shaped transfer and returns the absolute sample download URL", async () => {
+  test("POST /api/verify passes a real-shaped transfer and returns the sample file itself", async () => {
     const res = await pagesVerify(ctx("/api/verify", { method: "POST", body: { txHash: HASH } }),
-      { fetchImpl: mockFetch({ "/walletsolidity/gettransactioninfobyid": info() }), now: NOW });
+      { fetchImpl: mockFetch({ "/walletsolidity/gettransactioninfobyid": info() }), now: NOW, store: memoryStore() });
     assert.equal(res.status, 200);
-    const j = await res.json();
-    assert.equal(j.ok, true);
-    assert.equal(j.amount, "2.5");
-    assert.equal(j.downloadUrl, ORIGIN + "/demo-download.txt");
+    assert.equal(res.headers.get("x-verified-amount"), "2.5");
+    assert.equal(res.headers.get("content-disposition"), 'attachment; filename="demo-download.txt"');
+    assert.equal(await res.text(), "sample file");
+  });
+  test("the same hash is refused after the re-download window, on Pages too", async () => {
+    const store = memoryStore();
+    const go = (now) => pagesVerify(ctx("/api/verify", { method: "POST", body: { txHash: HASH } }),
+      { fetchImpl: mockFetch({ "/walletsolidity/gettransactioninfobyid": info() }), now, store });
+    assert.equal((await go(NOW)).status, 200);
+    const late = await go(NOW + 31 * 60_000);
+    assert.equal(late.status, 409);
+    assert.equal((await late.json()).code, "USED_HASH");
+  });
+  test("pagesStore: memory in demo mode, KV when bound, fails closed when neither", async () => {
+    assert.equal(pagesStore({ DEMO_MODE: "1" }), pagesStore({ DEMO_MODE: "1" }));
+    const m = new Map();
+    const kv = pagesStore({ USED_TX: { get: async (k) => m.get(k) ?? null, put: async (k, v) => { m.set(k, v); } } });
+    assert.deepEqual(await kv.setJSON("k", { firstUsed: 1 }, { onlyIfNew: true }), { modified: true });
+    assert.deepEqual(await kv.setJSON("k", { firstUsed: 2 }, { onlyIfNew: true }), { modified: false });
+    assert.deepEqual(await kv.get("k"), { firstUsed: 1 });
+    const none = await pagesVerify(ctx("/api/verify", { method: "POST", body: { txHash: HASH }, env: { ...ENV, DEMO_MODE: "" } }),
+      { fetchImpl: mockFetch({ "/walletsolidity/gettransactioninfobyid": info() }), now: NOW });
+    assert.equal(none.status, 503);
+    assert.equal((await none.json()).code, "SERVICE_DOWN");
   });
   test("POST /api/verify gives plain-English errors (wrong recipient, not found, bad hash)", async () => {
     const wrong = await (await pagesVerify(ctx("/api/verify", { method: "POST", body: { txHash: HASH } }),
@@ -92,7 +113,6 @@ describe("Cloudflare Pages adapter", () => {
     assert.equal((await nf.json()).code, "NOT_FOUND");
     const bad = await (await onVerify(ctx("/api/verify", { method: "POST", body: { txHash: "nope" } }))).json();
     assert.equal(bad.code, "BAD_HASH");
-    assert.equal("downloadUrl" in bad, false);
   });
   test("non-POST on /api/verify is a 405", async () => {
     assert.equal((await onVerify(ctx("/api/verify"))).status, 405);

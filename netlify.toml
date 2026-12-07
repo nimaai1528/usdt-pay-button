@@ -1,6 +1,6 @@
 # USDT Pay Button: a static page in public/ plus two Netlify Functions
 # (/api/config and /api/verify, routed via `export const config = { path }` in each function).
-# Set RECEIVER_TRC20, PRICE_USDT, DOWNLOAD_URL and PRODUCT_NAME in Netlify's environment variables. See README.
+# Set RECEIVER_TRC20, PRICE_USDT, FILE_PATH (or FILE_URL) and PRODUCT_NAME in Netlify's environment variables. See README.
 [build]
   publish = "public"
 
@@ -10,6 +10,8 @@
 [functions]
   directory = "netlify/functions"
   node_bundler = "esbuild"
+  # Files in private/ are bundled INTO the functions (for FILE_PATH). They are never published as pages.
+  included_files = ["private/**"]
 
 [[headers]]
   for = "/*"

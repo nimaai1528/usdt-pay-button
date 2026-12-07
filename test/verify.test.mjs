@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { verifyTron, tronToHex20, formatUnits, normalizeHash, sumTransfers, TRANSFER_TOPIC, VerifyError } from "../lib/verify.mjs";
 import { readConfig, publicConfig, ConfigError, USDT_TRC20_CONTRACT } from "../lib/config.mjs";
 import { handleVerify } from "../netlify/functions/verify.mjs";
+import { memoryStore } from "../lib/used-tx.mjs";
 import { handleConfig } from "../netlify/functions/config.mjs";
 
 // ---------- fixtures ----------
@@ -153,23 +154,33 @@ describe("verifyTron", () => {
 });
 
 // ---------- config ----------
-const ENV = { RECEIVER_TRC20: RECEIVER, PRICE_USDT: "10", DOWNLOAD_URL: "https://files.example.com/book.pdf", PRODUCT_NAME: "Test Ebook" };
+const ENV = { RECEIVER_TRC20: RECEIVER, PRICE_USDT: "10", FILE_URL: "https://files.example.com/secret/book.pdf", PRODUCT_NAME: "Test Ebook" };
+const FILE_BYTES = new TextEncoder().encode("%PDF-test-file");
+const fileFetch = async () => new Response(FILE_BYTES, { status: 200 });
 
 describe("readConfig", () => {
   test("reads a valid env with defaults", () => {
-    assert.deepEqual(readConfig(ENV), { receiver: RECEIVER, price: 10, downloadUrl: ENV.DOWNLOAD_URL, productName: "Test Ebook", maxAgeHours: 72 });
+    assert.deepEqual(readConfig(ENV), { receiver: RECEIVER, price: 10, filePath: "", fileUrl: ENV.FILE_URL, fileName: "book.pdf", productName: "Test Ebook", maxAgeHours: 72, redownloadMinutes: 30 });
+    assert.equal(readConfig({ ...ENV, FILE_NAME: "My Book.pdf" }).fileName, "My Book.pdf");
+    assert.equal(readConfig({ ...ENV, REDOWNLOAD_MINUTES: "0" }).redownloadMinutes, 0);
     assert.equal(readConfig({ ...ENV, PRODUCT_NAME: "", MAX_AGE_HOURS: "24" }).productName, "Digital download");
     assert.equal(readConfig({ ...ENV, MAX_AGE_HOURS: "24" }).maxAgeHours, 24);
   });
+  test("tells v1 users that DOWNLOAD_URL is replaced by FILE_URL", () => {
+    assert.throws(() => readConfig({ RECEIVER_TRC20: RECEIVER, PRICE_USDT: "10", DOWNLOAD_URL: "https://x.example/f.zip" }), /DOWNLOAD_URL is no longer used.*FILE_URL/);
+  });
   test("lists every problem in a bad env", () => {
-    assert.throws(() => readConfig({}), (e) => e instanceof ConfigError && /RECEIVER_TRC20/.test(e.message) && /PRICE_USDT/.test(e.message) && /DOWNLOAD_URL/.test(e.message));
+    assert.throws(() => readConfig({}), (e) => e instanceof ConfigError && /RECEIVER_TRC20/.test(e.message) && /PRICE_USDT/.test(e.message) && /FILE_PATH or FILE_URL/.test(e.message));
     assert.throws(() => readConfig({ ...ENV, RECEIVER_TRC20: "0xabc" }), /valid Tron address/);
     assert.throws(() => readConfig({ ...ENV, PRICE_USDT: "-1" }), /positive/);
     assert.throws(() => readConfig({ ...ENV, PRICE_USDT: "abc" }), /positive/);
-    assert.throws(() => readConfig({ ...ENV, DOWNLOAD_URL: "not a url" }), /DOWNLOAD_URL/);
+    assert.throws(() => readConfig({ ...ENV, FILE_URL: "not a url" }), /FILE_URL must be/);
+    assert.throws(() => readConfig({ ...ENV, FILE_PATH: "private/x.zip" }), /only one of FILE_PATH or FILE_URL/);
+    assert.throws(() => readConfig({ ...ENV, FILE_URL: "", FILE_PATH: "../etc/passwd" }), /must not contain/);
+    assert.throws(() => readConfig({ ...ENV, REDOWNLOAD_MINUTES: "-1" }), /REDOWNLOAD_MINUTES/);
     assert.throws(() => readConfig({ ...ENV, MAX_AGE_HOURS: "0" }), /MAX_AGE_HOURS/);
   });
-  test("publicConfig never exposes the download URL", () => {
+  test("publicConfig never exposes the file location", () => {
     const p = publicConfig(readConfig(ENV));
     assert.equal(JSON.stringify(p).includes("files.example.com"), false);
     assert.equal(p.receiver, RECEIVER);
@@ -181,27 +192,66 @@ describe("readConfig", () => {
 const post = (body) => new Request("https://shop.example/api/verify", { method: "POST", headers: { "content-type": "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) });
 
 describe("verify function", () => {
-  test("returns the download URL for a valid payment", async () => {
-    const f = mockFetch({ "/walletsolidity/gettransactioninfobyid": info() });
-    const res = await handleVerify(post({ txHash: HASH }), { env: ENV, fetchImpl: f, now: NOW });
+  const run = (body, over = {}) => handleVerify(post(body), { env: ENV, fetchImpl: mockFetch({ "/walletsolidity/gettransactioninfobyid": info() }), fileFetch, store: memoryStore(), now: NOW, ...over });
+
+  test("returns the file itself (no link) for a valid payment", async () => {
+    const res = await run({ txHash: HASH });
     assert.equal(res.status, 200);
     assert.equal(res.headers.get("cache-control"), "no-store");
-    const j = await res.json();
-    assert.equal(j.ok, true);
-    assert.equal(j.downloadUrl, ENV.DOWNLOAD_URL);
-    assert.equal(j.amount, "10");
+    assert.equal(res.headers.get("content-disposition"), 'attachment; filename="book.pdf"');
+    assert.equal(res.headers.get("x-verified-amount"), "10");
+    const buf = new Uint8Array(await res.arrayBuffer());
+    assert.deepEqual(buf, FILE_BYTES);
+    for (const [, v] of res.headers) assert.equal(v.includes("files.example.com"), false);
+  });
+  test("a transaction hash is single-use: a re-download only inside REDOWNLOAD_MINUTES", async () => {
+    const store = memoryStore();
+    assert.equal((await run({ txHash: HASH }, { store })).status, 200);
+    assert.equal((await run({ txHash: "0x" + HASH.toUpperCase() }, { store, now: NOW + 10 * 60_000 })).status, 200);
+    const late = await run({ txHash: HASH }, { store, now: NOW + 31 * 60_000 });
+    assert.equal(late.status, 409);
+    assert.equal((await late.json()).code, "USED_HASH");
+  });
+  test("REDOWNLOAD_MINUTES=0 means strictly one download", async () => {
+    const store = memoryStore();
+    const env = { ...ENV, REDOWNLOAD_MINUTES: "0" };
+    assert.equal((await run({ txHash: HASH }, { store, env })).status, 200);
+    const again = await run({ txHash: HASH }, { store, env, now: NOW + 1000 });
+    assert.equal((await again.json()).code, "USED_HASH");
+  });
+  test("fails closed (503, no file) when the used-hash store is down", async () => {
+    const broken = { setJSON: async () => { throw new Error("blobs down"); }, get: async () => null };
+    const res = await run({ txHash: HASH }, { store: broken });
+    assert.equal(res.status, 503);
+    assert.equal((await res.json()).code, "SERVICE_DOWN");
+  });
+  test("a file that can't be loaded doesn't burn the payment", async () => {
+    const store = memoryStore();
+    const bad = await run({ txHash: HASH }, { store, fileFetch: async () => new Response("no", { status: 404 }) });
+    assert.equal(bad.status, 503);
+    const j = await bad.json();
+    assert.equal(j.code, "FILE_UNAVAILABLE");
+    assert.equal(JSON.stringify(j).includes("files.example.com"), false);
+    assert.equal((await run({ txHash: HASH }, { store, now: NOW + 2 * 3600_000 })).status, 200);
+  });
+  test("serves a bundled FILE_PATH", async () => {
+    const env = { ...ENV, FILE_URL: "", FILE_PATH: "private/README.txt" };
+    const res = await run({ txHash: HASH }, { env });
+    assert.equal(res.status, 200);
+    assert.match(await res.text(), /bundled into the Netlify function/);
   });
   test("uses PRICE_USDT from env as the minimum", async () => {
-    const f = mockFetch({ "/walletsolidity/gettransactioninfobyid": info() });
-    const res = await handleVerify(post({ txHash: HASH }), { env: { ...ENV, PRICE_USDT: "12" }, fetchImpl: f, now: NOW });
-    const j = await res.json();
+    const res = await run({ txHash: HASH }, { env: { ...ENV, PRICE_USDT: "12" } });
     assert.equal(res.status, 400);
-    assert.equal(j.code, "AMOUNT_TOO_LOW");
-    assert.equal("downloadUrl" in j, false);
+    assert.equal((await res.json()).code, "AMOUNT_TOO_LOW");
   });
-  test("passes verification errors through with their status and no download URL", async () => {
-    const f = mockFetch({});
-    const res = await handleVerify(post({ txHash: HASH }), { env: ENV, fetchImpl: f, now: NOW });
+  test("a rejected payment never claims the hash", async () => {
+    const store = memoryStore();
+    await run({ txHash: HASH }, { store, env: { ...ENV, PRICE_USDT: "12" } });
+    assert.equal(await store.get("tron-" + HASH), null);
+  });
+  test("passes verification errors through with their status", async () => {
+    const res = await run({ txHash: HASH }, { fetchImpl: mockFetch({}) });
     assert.equal(res.status, 404);
     const j = await res.json();
     assert.equal(j.code, "NOT_FOUND");
@@ -210,11 +260,11 @@ describe("verify function", () => {
   test("rejects non-POST, bad JSON and a bad hash", async () => {
     assert.equal((await handleVerify(new Request("https://shop.example/api/verify"), { env: ENV })).status, 405);
     assert.equal((await handleVerify(post("{oops"), { env: ENV })).status, 400);
-    const r = await handleVerify(post({ txHash: "123" }), { env: ENV, fetchImpl: mockFetch({}) });
+    const r = await run({ txHash: "123" }, { fetchImpl: mockFetch({}) });
     assert.equal((await r.json()).code, "BAD_HASH");
   });
   test("returns CONFIG (500) when env is missing", async () => {
-    const res = await handleVerify(post({ txHash: HASH }), { env: {}, fetchImpl: mockFetch({}) });
+    const res = await run({ txHash: HASH }, { env: {} });
     assert.equal(res.status, 500);
     assert.equal((await res.json()).code, "CONFIG");
   });
