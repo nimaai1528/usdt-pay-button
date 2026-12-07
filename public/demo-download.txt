@@ -11,6 +11,7 @@ real shop uses.
 In real use:
 - the receiver is the seller's own wallet (here it was a public exchange wallet,
   and nobody paid anything for this demo),
-- this redirect goes to the seller's DOWNLOAD_URL (the real product file).
+- the function sends the seller's real product file the same way, with no link
+  to share, and each payment hash works only once (plus a 30-minute retry window).
 
 Source (MIT): https://github.com/nimaai1528/usdt-pay-button
