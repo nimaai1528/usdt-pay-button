@@ -1,4 +1,4 @@
-// Product page logic: load public config, copy address, verify the tx hash, then start the download.
+// Product page logic: load public config, copy address, verify the tx hash, then save the file the server returns.
 (() => {
   const $ = (id) => document.getElementById(id);
   const status = (msg, cls = "") => { const s = $("status"); s.className = cls; s.textContent = msg; return s; };
@@ -31,13 +31,24 @@
     status("Checking the Tron blockchain…");
     try {
       const r = await fetch("/api/verify", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ txHash }) });
-      const j = await r.json().catch(() => ({ ok: false, error: "Unexpected server response. Please try again." }));
-      if (!j.ok) { status(j.error || "Verification failed.", "err"); return; }
-      const s = status(`Payment of ${j.amount} USDT confirmed. Your download should start now. If it doesn't, `, "ok");
+      if (!r.ok || (r.headers.get("content-type") || "").includes("application/json")) {
+        const j = await r.json().catch(() => ({ ok: false, error: "Unexpected server response. Please try again." }));
+        status(j.error || "Verification failed.", "err");
+        return;
+      }
+      // The server sends the file itself: there is no download link to share.
+      const blob = await r.blob();
+      const name = ((r.headers.get("content-disposition") || "").match(/filename="([^"]+)"/) || [])[1] || "download";
+      const amount = r.headers.get("x-verified-amount");
+      const mins = r.headers.get("x-redownload-minutes") || "30";
+      const url = URL.createObjectURL(blob);
+      const save = () => { const a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); };
+      save();
+      const s = status(`Payment${amount ? ` of ${amount} USDT` : ""} confirmed and your file (${name}) is downloading. Save it now: this payment can be used again only for the next ${mins} minutes. If nothing downloaded, `, "ok");
       const a = document.createElement("a");
-      a.href = j.downloadUrl; a.textContent = "click here to download"; a.rel = "noopener";
+      a.href = "#"; a.textContent = "click here to save it";
+      a.addEventListener("click", (e) => { e.preventDefault(); save(); });
       s.appendChild(a); s.appendChild(document.createTextNode("."));
-      window.location.href = j.downloadUrl;
     } catch {
       status("Network error. Check your connection and try again.", "err");
     } finally {

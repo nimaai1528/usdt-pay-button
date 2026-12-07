@@ -1,6 +1,6 @@
 # USDT Pay Button
 
-Sell **one digital file** for **USDT on TRC20 (Tron)**, with the payment checked **on-chain**, on a site you can host **for free on Netlify**. No payment processor, no account with a crypto gateway, no API keys, no database.
+Sell **one digital file** for **USDT on TRC20 (Tron)**, with the payment checked **on-chain**, on a site you can host **for free on Netlify**. No payment processor, no account with a crypto gateway, no API keys, no database to run (used payments are recorded in Netlify Blobs, which is free and needs no setup).
 
 **[Live demo](https://usdt-pay-button-demo.pages.dev/)**: try the whole flow without paying (it checks a real, recent USDT transfer to a public exchange wallet; demo code on the [`demo` branch](https://github.com/nimaai1528/usdt-pay-button/tree/demo)).
 
@@ -17,14 +17,15 @@ Free and open source (MIT). It's the lite version of the [USDT Paywall Store Kit
    - the USDT went **to your address**,
    - the amount received is **at least your price** (several transfers to you in one transaction are added up),
    - it is **no older than `MAX_AGE_HOURS`** (72 by default).
-4. If all checks pass, the buyer is sent to your `DOWNLOAD_URL`. If not, they get a plain-English reason ("not confirmed yet, wait a minute", "sent to a different address", "you sent 9.5 USDT but the price is 10", etc.).
+4. If all checks pass, the function **sends the file itself** (there is no download link to copy or share), and records the transaction hash as used. The same hash can download again only for `REDOWNLOAD_MINUTES` (30 by default) so a buyer can retry a failed download; after that it is refused, so one payment can't be passed around.
+5. If a check fails, the buyer gets a plain-English reason ("not confirmed yet, wait a minute", "sent to a different address", "you sent 9.5 USDT but the price is 10", etc.).
 
 The money goes straight from the buyer to your wallet. This code never holds funds or private keys.
 
 ## Deploy in 5 steps
 
 1. **Get the code.** Fork or download this repository and put it in your own GitHub account (or keep the folder locally).
-2. **Upload your file somewhere** that gives you a direct link: Google Drive, Dropbox, a GitHub release, S3, etc. This becomes `DOWNLOAD_URL`.
+2. **Add your file.** Either put it in `private/` (e.g. `private/my-ebook.pdf`) and set `FILE_PATH` to it: it is bundled into the function and never published as a page. **Keep your repository private** if you commit the file there (GitHub private repos are free). Or keep it anywhere with a direct link (S3/R2, Dropbox, Drive...) and set `FILE_URL`: the function fetches it on the server and the address is never sent to buyers.
 3. **Create the site on Netlify.** In Netlify: *Add new site → Import an existing project*, pick the repository. No build command is needed; the publish directory (`public`) and functions are read from `netlify.toml`. (Without GitHub, you can deploy the folder with the Netlify CLI: `npx netlify-cli deploy --prod`. Drag-and-drop deploys do not include functions.)
 4. **Set the environment variables** in *Site configuration → Environment variables* (see `.env.example`):
 
@@ -32,9 +33,12 @@ The money goes straight from the buyer to your wallet. This code never holds fun
    |---|---|---|---|
    | `RECEIVER_TRC20` | yes | `TXyz…` | Your Tron address that receives USDT |
    | `PRICE_USDT` | yes | `9.99` | Minimum amount that must arrive |
-   | `DOWNLOAD_URL` | yes | `https://…/file.zip` | Where paying buyers are sent |
+   | `FILE_PATH` | one of these two | `private/my-ebook.pdf` | File bundled into the function |
+   | `FILE_URL` | one of these two | `https://…/file.zip` | Private address the server fetches (never shown) |
+   | `FILE_NAME` | no | `my-ebook.pdf` | File name the buyer gets |
    | `PRODUCT_NAME` | no | `My Ebook` | Name shown on the page |
    | `MAX_AGE_HOURS` | no | `72` | Oldest transaction accepted |
+   | `REDOWNLOAD_MINUTES` | no | `30` | Re-download window for the same hash (`0` = strictly once) |
 
 5. **Redeploy and test.** Trigger a redeploy so the functions pick up the variables, open your site, and make a small real payment to yourself (set a low `PRICE_USDT` temporarily) to check the whole flow end to end.
 
@@ -46,18 +50,21 @@ If a variable is missing or wrong, the page says the shop isn't configured and t
 npm test
 ```
 
-Uses Node's built-in test runner (Node 18+) with a mocked `fetch`: no dependencies and no network. The tests cover valid payments, under- and overpayment, wrong recipient, fake tokens, plain TRX, failed and pending transactions, old transactions, API fallback and outage, and config validation.
+Uses Node's built-in test runner (Node 18+) with a mocked `fetch` and an in-memory store: no network. The tests cover valid payments, under- and overpayment, wrong recipient, fake tokens, plain TRX, failed and pending transactions, old transactions, API fallback and outage, config validation, single-use hashes (including the re-download window and concurrent claims), failing closed when the store is down, and never leaking the file's location.
 
 ## Project layout
 
 ```
 public/index.html            product page (inline CSS)
-public/app.js                page logic (load config, copy address, verify, redirect)
-netlify/functions/verify.mjs POST /api/verify {txHash} -> { ok, downloadUrl } or { ok:false, code, error }
-netlify/functions/config.mjs GET  /api/config -> public product info (never the download URL)
+public/app.js                page logic (load config, copy address, verify, save the file)
+netlify/functions/verify.mjs POST /api/verify {txHash} -> the file itself, or { ok:false, code, error }
+netlify/functions/config.mjs GET  /api/config -> public product info (never the file location)
 lib/verify.mjs               TRC20 verification logic (injectable fetch)
+lib/used-tx.mjs              single-use transaction hashes (Netlify Blobs, atomic "only if new" write)
+lib/file.mjs                 loads the file from FILE_PATH (bundled) or FILE_URL (server-side)
 lib/config.mjs               reads and validates the environment variables
-test/verify.test.mjs         tests
+private/                     put a bundled product file here (FILE_PATH)
+test/                        tests
 ```
 
 ## Limitations of the free version
@@ -66,7 +73,9 @@ Please read these before you sell anything with it:
 
 - **One product per site.** One price, one file. For a second product you deploy a second site.
 - **TRC20 only.** USDT on other networks (BEP20, ERC20…), TRX and other tokens can't be verified. Buyers who pay on the wrong network have to contact you.
-- **The download link is not single-use, and a transaction hash can be reused.** The free version keeps no record of used hashes, so the same valid hash unlocks the download again (by anyone who has it) until it is older than `MAX_AGE_HOURS`. And once someone has your `DOWNLOAD_URL`, they can share it. Fine for low-priced files; not for anything you need to protect tightly. Lowering `MAX_AGE_HOURS` and rotating the file link now and then reduces the risk.
+- **Upgrading from v1:** `DOWNLOAD_URL` is gone. Set `FILE_URL` to the same address (it's now fetched on the server and never shown), or switch to `FILE_PATH`. A site still set up the v1 way says so in its function log.
+- **File size.** The file goes through the function, so keep it within your host's function response limits (a few MB is safe; check Netlify's current limits for bigger files).
+- **A buyer can still share the file they downloaded.** No paywall can stop that; what's prevented is reusing the payment or a link.
 - **No order forms and no alerts.** You aren't notified when someone pays (check your wallet), and you can't collect a buyer's email or details.
 - **Public APIs.** Verification relies on the free, keyless TronGrid and PublicNode endpoints. They're rate-limited; if both are down, buyers see "try again in a minute".
 - **No refunds or support flow.** Underpayments and mistakes are handled by you, manually.
@@ -77,8 +86,6 @@ If you outgrow the free version, the paid [USDT Paywall Store Kit](https://nimac
 
 - a multi-product catalogue,
 - TRC20 **and** BEP20 (BNB Smart Chain) payments,
-- one-time payment hashes (each payment unlocks one download, with a short re-download window),
-- private file streaming (files are served by the function, so there's no shareable public link),
 - Telegram alerts to the owner for each paid order,
 - SEO-friendly product pages,
 - order forms for services and custom work,
