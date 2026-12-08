@@ -1,5 +1,7 @@
 # USDT Pay Button
 
+**[▶ Live demo (no payment needed)](https://usdt-pay-button-demo.pages.dev/)** · **[Full version: nimaco.biz.id](https://nimaco.biz.id/)**
+
 Sell **one digital file** for **USDT on TRC20 (Tron)**, with the payment checked **on-chain**, on a site you can host **for free on Netlify**. No payment processor, no account with a crypto gateway, no API keys, no database to run (used payments are recorded in Netlify Blobs, which is free and needs no setup).
 
 **[Live demo](https://usdt-pay-button-demo.pages.dev/)**: try the whole flow without paying (it checks a real, recent USDT transfer to a public exchange wallet; demo code on the [`demo` branch](https://github.com/nimaai1528/usdt-pay-button/tree/demo)).
